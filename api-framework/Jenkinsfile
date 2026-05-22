@@ -1,0 +1,48 @@
+pipeline {
+    agent any
+
+    tools {
+        maven 'Maven-3.9'
+        jdk 'JDK-17'
+    }
+
+    parameters {
+        choice(name: 'ENV',     choices: ['qa', 'dev', 'staging'], description: 'Environment')
+        choice(name: 'SUITE',   choices: ['smoke', 'regression', 'contract', 'all'], description: 'Test scope')
+    }
+
+    options {
+        timeout(time: 20, unit: 'MINUTES')
+        timestamps()
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+    }
+
+    stages {
+        stage('Checkout') { steps { checkout scm } }
+        stage('Build')    { steps { sh 'mvn clean compile -B' } }
+
+        stage('Test') {
+            steps {
+                script {
+                    def groupFlag = params.SUITE == 'all' ? '' : "-Dgroups=${params.SUITE}"
+                    sh "mvn test -B -Denv=${params.ENV} ${groupFlag}"
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            junit allowEmptyResults: true, testResults: 'target/surefire-reports/testng-results.xml'
+            archiveArtifacts artifacts: 'test-output/**', allowEmptyArchive: true
+        }
+        failure {
+            emailext(
+                subject: "API Tests FAILED: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                body: "Env: ${params.ENV} | Suite: ${params.SUITE}. <a href='${env.BUILD_URL}'>Build</a>",
+                mimeType: 'text/html',
+                to: '$DEFAULT_RECIPIENTS'
+            )
+        }
+    }
+}

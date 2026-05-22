@@ -1,0 +1,122 @@
+pipeline {
+    agent any
+
+    tools {
+        maven 'Maven-3.9'
+        jdk 'JDK-17'
+    }
+
+    parameters {
+        choice(name: 'BROWSER',  choices: ['CHROME', 'FIREFOX', 'EDGE'], description: 'Browser')
+        choice(name: 'ENV',      choices: ['qa', 'dev', 'staging'],      description: 'Environment')
+        choice(name: 'TAGS',     choices: ['@smoke', '@regression', '@login', '@checkout'], description: 'Cucumber tags')
+        booleanParam(name: 'USE_GRID', defaultValue: true, description: 'Run on Selenium Grid (uncheck for local)')
+        string(name: 'HUB_URL',  defaultValue: 'http://selenium-hub:4444/wd/hub', description: 'Grid / cloud hub URL')
+    }
+
+    options {
+        timeout(time: 45, unit: 'MINUTES')
+        timestamps()
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+    }
+
+    triggers {
+        cron('H 2 * * *')   // nightly regression
+    }
+
+    stages {
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+
+        stage('Build') {
+            steps { sh 'mvn clean compile -B' }
+        }
+
+        stage('Test') {
+            steps {
+                sh """
+                    mvn test -B \
+                      -Dbrowser=${params.BROWSER} \
+                      -Denv=${params.ENV} \
+                      -Dheadless=true \
+                      -Dremote=${params.USE_GRID} \
+                      -DhubUrl=${params.HUB_URL} \
+                      -Dcucumber.filter.tags='${params.TAGS}'
+                """
+            }
+        }
+
+        // Smart-retry stage — runs ONLY failed scenarios from previous stage.
+        // If no failures, the runner finds an empty rerun file and exits cleanly.
+        stage('Retry Failed Scenarios') {
+            when { expression { fileExists('test-output/failed-scenarios.txt') } }
+            steps {
+                script {
+                    def failedContent = readFile('test-output/failed-scenarios.txt').trim()
+                    if (failedContent) {
+                        echo "Retrying failed scenarios..."
+                        sh """
+                            mvn test -B \
+                              -Dsuite.xml=testng-rerun.xml \
+                              -Dbrowser=${params.BROWSER} \
+                              -Denv=${params.ENV} \
+                              -Dheadless=true \
+                              -Dremote=${params.USE_GRID} \
+                              -DhubUrl=${params.HUB_URL} \
+                              -Dmaven.test.failure.ignore=false
+                        """
+                    } else {
+                        echo "No failed scenarios — skipping retry"
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            junit allowEmptyResults: true, testResults: 'target/surefire-reports/testng-results.xml'
+
+            publishHTML target: [
+                allowMissing: true,
+                alwaysLinkToLastBuild: true,
+                keepAll: true,
+                reportDir: 'test-output',
+                reportFiles: 'Spark.html,cucumber-html-report.html',
+                reportName: 'Cucumber + Extent Reports'
+            ]
+
+            archiveArtifacts artifacts: 'test-output/**',
+                             allowEmptyArchive: true,
+                             fingerprint: true
+        }
+
+        unstable {
+            // Unstable usually = retries recovered failures = FLAKY tests exist
+            emailext(
+                subject: "FLAKY TESTS DETECTED: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                body: """
+                    <p>Build is unstable — some tests required retry to pass.</p>
+                    <p>See flaky-tests.csv in artifacts. Triage required.</p>
+                    <p><a href="${env.BUILD_URL}artifact/test-output/flaky-tests.csv">Flaky report</a></p>
+                """,
+                mimeType: 'text/html',
+                to: '$DEFAULT_RECIPIENTS'
+            )
+        }
+
+        failure {
+            emailext(
+                subject: "FAILED: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
+                body: """
+                    <p>Build failed.</p>
+                    <p>Browser: ${params.BROWSER} | Env: ${params.ENV} | Tags: ${params.TAGS}</p>
+                    <p><a href="${env.BUILD_URL}">Build</a> | <a href="${env.BUILD_URL}Cucumber_20_2B_20Extent_20Reports/">Report</a></p>
+                """,
+                mimeType: 'text/html',
+                to: '$DEFAULT_RECIPIENTS'
+            )
+        }
+    }
+}

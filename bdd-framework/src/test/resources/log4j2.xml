@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN">
+    <Properties>
+        <Property name="LOG_PATTERN">%d{HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n</Property>
+        <Property name="LOG_FILE_PATTERN">%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{36} - %msg%n</Property>
+    </Properties>
+
+    <Appenders>
+        <Console name="Console" target="SYSTEM_OUT">
+            <PatternLayout pattern="${LOG_PATTERN}"/>
+        </Console>
+
+        <RollingFile name="File"
+                     fileName="test-output/logs/automation.log"
+                     filePattern="test-output/logs/automation-%d{yyyy-MM-dd}-%i.log.gz">
+            <PatternLayout pattern="${LOG_FILE_PATTERN}"/>
+            <Policies>
+                <SizeBasedTriggeringPolicy size="10 MB"/>
+                <TimeBasedTriggeringPolicy/>
+            </Policies>
+            <DefaultRolloverStrategy max="5"/>
+        </RollingFile>
+
+        <!-- Separate appender for flaky/retry events — easier to grep in CI -->
+        <File name="FlakyLog" fileName="test-output/logs/flaky.log">
+            <PatternLayout pattern="${LOG_FILE_PATTERN}"/>
+        </File>
+    </Appenders>
+
+    <Loggers>
+        <!-- Quiet selenium's internal noise -->
+        <Logger name="org.openqa.selenium" level="WARN"/>
+        <Logger name="io.netty" level="WARN"/>
+
+        <!-- Send RetryTracker logs to the flaky file ALSO -->
+        <Logger name="utils.RetryTracker" level="WARN" additivity="true">
+            <AppenderRef ref="FlakyLog"/>
+        </Logger>
+
+        <Root level="info">
+            <AppenderRef ref="Console"/>
+            <AppenderRef ref="File"/>
+        </Root>
+    </Loggers>
+</Configuration>

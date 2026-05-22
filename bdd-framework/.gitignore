@@ -1,0 +1,36 @@
+# Maven build output
+target/
+
+# IDE - IntelliJ
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+
+# IDE - Eclipse
+.project
+.classpath
+.settings/
+bin/
+
+# IDE - VS Code
+.vscode/
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test/report artifacts
+test-output/
+allure-results/
+allure-report/
+screenshots/
+
+# Local env
+*.env
+.env
